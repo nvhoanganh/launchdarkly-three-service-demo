@@ -1,4 +1,5 @@
 import express from 'express';
+import {execFileSync} from 'node:child_process';
 import {buildDemoContext} from './demo-context.mjs';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -49,6 +50,7 @@ app.get('/api/config', async (_request, response) => {
     const health = await upstream.json();
     response.set('Cache-Control', 'no-store').json({
       environment: ['prod', 'test'].includes(health.environment) ? health.environment : 'unknown',
+      gitSha: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8'}).trim(),
       failureRate: health.failureRate,
       contextKind: health.contextKind || 'unknown'
     });

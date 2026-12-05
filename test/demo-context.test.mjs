@@ -18,3 +18,15 @@ test('reject non-synthetic and invalid identities', () => {
     assert.throws(() => buildDemoContext({...body, userKey}, 'prod'));
   }
 });
+
+test('checkout contact selects a stable distinct identity in Test and Prod', () => {
+  for (const environment of ['test', 'prod']) {
+    const customer = buildDemoContext({...body, contact: 'customer@example.com'}, environment);
+    const tester = buildDemoContext({...body, contact: 'payment-tester@example.com'}, environment);
+    assert.equal(customer.key, 'synthetic-customer');
+    assert.equal(tester.key, 'synthetic-payment-tester');
+    assert.equal(buildDemoContext({...body, amount: 50, contact: 'customer@example.com'}, environment).key, customer.key);
+    assert.equal(tester.combination, '101');
+  }
+  assert.throws(() => buildDemoContext({...body, contact: 'unrecognized@example.com'}));
+});

@@ -1,9 +1,16 @@
 const byId = id => document.getElementById(id);
-const names = ['Web UI', 'Payment', 'Risk', 'Notification', 'Response'];
+const names = ['Checkout', 'Payment', 'Risk', 'Notification'];
 const logBuffers = [[], [], [], [], []];
 const logOpen = new Set([1, 2, 3]);
-let requestStarted = false;
-const keys = ['', 'payments-v2', 'risk-v2', 'notifications-v2', ''];
+
+let gitSha = '';
+export function setGitSha(value) {
+  gitSha = /^[a-f0-9]{40,64}$/.test(value || '') ? value : '';
+  document.querySelectorAll('.repo-revision').forEach(label => {
+    label.textContent = gitSha ? `SHA ${gitSha.slice(0, 7)}` : 'SHA unavailable';
+    label.title = gitSha;
+  });
+}
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const money = value => `AUD ${Number(value).toFixed(2)}`;
@@ -35,57 +42,96 @@ function serviceLogs(index) {
   if (index < 1 || index > 3) return '';
   return `<details class="service-logs" ${logOpen.has(index) ? 'open' : ''}><summary>Application logs</summary><pre data-log="${index}">${logContent(index)}</pre></details>`;
 }
-function node(index, state = 'waiting', detail = 'Waiting', outcome = null) {
-  if (index === 4 && !outcome && !state.includes('route-failed')) {
-    return '<article class="route-node checkout-result response-placeholder" data-hop="4" aria-label="Response placeholder"></article>';
-  }
-  if (index === 4) return `<article class="route-node checkout-result ${state}" data-hop="4"><strong>${names[index]}</strong>${checkout(outcome, state, detail)}</article>`;
-  return `<article class="route-node ${state}" data-hop="${index}"><strong>${names[index]}</strong>${index === 0 || index === 4 ? '' : `<div class="route-track"><span class="route-packet"></span><span class="route-branch default-branch">${index > 0 && index < 4 ? 'Default' : index === 0 ? 'Request' : 'Outcome'}</span>${index > 0 && index < 4 ? '<span class="route-branch v2-branch">V2</span>' : ''}</div>`}<span class="route-detail">${escape(detail)}</span>${keys[index] ? `<code>${keys[index]}</code>` : ''}${serviceLogs(index)}</article>`;
+function node(index, state = 'waiting', detail = 'Waiting') {
+  if (index === 0) return `<article class="route-node phone" data-hop="0"><div class="phone-status"><span>9:41</span><span class="dynamic-island"></span><span>▴ ▰</span></div><div class="phone-screen"><div id="mobile-result" hidden></div></div><div class="home-indicator"></div></article>`;
+  return `<article class="route-node ${state}" data-hop="${index}"><strong>${names[index]}</strong><div class="route-track"><span class="route-packet"></span><span class="route-branch default-branch">V1</span><span class="route-branch v2-branch">V2</span></div><span class="route-detail">${escape(detail)}</span><code class="repo-revision" title="${gitSha}">${gitSha ? `SHA ${gitSha.slice(0, 7)}` : 'SHA unavailable'}</code>${serviceLogs(index)}</article>`;
+}
+function mobileResult(outcome, state, detail = '') {
+  byId('web-ui-controls').hidden = true;
+  const screen = byId('mobile-result');
+  screen.hidden = false;
+  screen.className = 'checkout-result';
+  screen.innerHTML = checkout(outcome, state, detail);
+  byId('route-flow').querySelector('.phone-screen').scrollTop = 0;
+}
+function drawConnections() {
+  const flow = byId('route-flow');
+  const origin = flow.getBoundingClientRect();
+  const box = element => {
+    const r = element.getBoundingClientRect();
+    return {left:r.left-origin.left, right:r.right-origin.left, y:r.top-origin.top+r.height/2};
+  };
+  const nodes = [...flow.querySelectorAll('[data-hop]')];
+  const svg = flow.querySelector('.route-connections');
+  if (!svg) return;
+  svg.setAttribute('viewBox', `0 0 ${flow.clientWidth} ${flow.clientHeight}`);
+  const branch = node => box(node.querySelector(node.classList.contains('selected-v2') ? '.v2-branch' : '.default-branch'));
+  flow.querySelectorAll('.route-arrow').forEach((connection, index) => {
+    const from = box(nodes[index]);
+    const to = box(nodes[index+1]);
+    const startY = index ? branch(nodes[index]).y : from.y;
+    const endY = branch(nodes[index+1]).y;
+    const startX = from.right;
+    const endX = to.left;
+    const middle = (startX+endX)/2;
+    connection.querySelector('.outbound-arrow').setAttribute('d', `M ${startX} ${startY} C ${middle} ${startY}, ${middle} ${endY}, ${endX} ${endY}`);
+    const returnY = box(nodes[index+1].querySelector('.service-logs')).y;
+    const previousY = index ? box(nodes[index].querySelector('.service-logs')).y : returnY;
+    connection.querySelector('.inbound-arrow').setAttribute('d', `M ${endX} ${returnY} C ${middle} ${returnY}, ${middle} ${previousY}, ${startX} ${previousY}`);
+  });
 }
 export function resetRoute(pending = false) {
-  if (pending) requestStarted = true;
   if (pending) logBuffers.forEach(buffer => { buffer.length = 0; });
   const controls = byId('web-ui-controls');
-  byId('route-flow').innerHTML = names.map((_, index) => `${index ? '<span class="route-arrow" aria-hidden="true">→</span>' : ''}${node(index)}`).join('');
-  if (controls) byId('route-flow').querySelector('[data-hop="0"]').append(controls);
-  const responseNode = byId('route-flow').querySelector('[data-hop="4"]');
-  if (!requestStarted || pending) {
-    responseNode.classList.add('response-placeholder');
-    responseNode.innerHTML = '';
-    responseNode.setAttribute('aria-label', 'Response placeholder');
+  byId('route-flow').innerHTML = names.map((_, index) => `${index ? '' : ''}${node(index)}`).join('');
+  if (controls) {
+    controls.hidden = false;
+    byId('route-flow').querySelector('.phone-screen').prepend(controls);
   }
-  byId('route-status').textContent = pending ? 'Waiting for the service response…' : 'Submit a payment to follow its journey.';
+  byId('route-flow').insertAdjacentHTML('beforeend', `<svg class="route-connections" ${pending ? '' : 'hidden'} aria-hidden="true"><defs><marker id="route-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker></defs>${[0,1,2].map(() => '<g class="route-arrow"><path class="outbound-arrow"/><path class="inbound-arrow"/></g>').join('')}</svg>`);
+  drawConnections();
+  byId('route-status').textContent = pending ? 'Sending your order…' : 'Place an order to follow its journey.';
   if (pending) byId('route-flow').querySelector('[data-hop="0"]').classList.add('active');
 }
 export function failRoute(message) {
-  byId('route-status').textContent = 'Request failed';
-  byId('route-flow').querySelector('[data-hop="4"]').outerHTML = node(4, 'route-failed', message);
+  byId('route-status').textContent = 'Request failed · reset to try again';
+  mobileResult(null, 'route-failed', message);
 }
 export async function replayRoute(result) {
   resetRoute();
+  byId('route-flow').querySelector('.route-connections').removeAttribute('hidden');
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  for (let index = 0; index < names.length; index++) {
-    const step = index > 0 && index < 4 ? result.trace[index - 1] : null;
-    const state = step ? step.isV2 ? 'selected-v2' : 'selected-default' : index === 4 && result.error ? 'route-failed' : 'route-complete';
-    const detail = step ? '' : index === 0 ? `Context ${result.context.combination}` : result.error ? `HTTP error · ${result.error.startsWith('Synthetic demo fault:') ? 'synthetic injected failure' : 'journey failure'}` : `Success · AUD ${Number(result.data.total).toFixed(2)}`;
-    const target = byId('route-flow').querySelector(`[data-hop="${index}"]`);
-    if (index === 0) {
-      // Keep the live form and its handlers intact throughout replay.
-      target.className = `route-node ${state} active`;
-      target.querySelector('.route-detail').textContent = detail;
-    } else target.outerHTML = node(index, `${state} active`, detail, index === 4 ? result : null);
-    byId('route-status').textContent = `Replay: ${names[index]}${step ? ' evaluated its flag' : ''}`;
-    if (index) byId('route-flow').querySelectorAll('.route-arrow')[index - 1].classList.add('travelled');
-    if (!reduced) await pause(400);
-    byId('route-flow').querySelector(`[data-hop="${index}"]`).classList.remove('active');
+  const flow = byId('route-flow');
+  // Replay the returned trace: outbound through each service, then back to the phone.
+  for (const index of [0, 1, 2, 3]) {
+    const step = index ? result.trace[index - 1] : null;
+    const target = flow.querySelector(`[data-hop="${index}"]`);
+    if (index) target.outerHTML = node(index, `${step?.isV2 ? 'selected-v2' : 'selected-default'} active`, '');
+    else target.classList.add('active');
+    drawConnections();
+    byId('route-status').textContent = index ? `Request → ${names[index]}` : 'Request leaves the phone';
+    if (index) flow.querySelectorAll('.route-arrow')[index - 1].querySelector('.outbound-arrow').classList.add('traversed', 'travelling');
+    if (!reduced) await pause(280);
+    flow.querySelector(`[data-hop="${index}"]`).classList.remove('active');
+    flow.querySelectorAll('.route-arrow .travelling').forEach(arrow => arrow.classList.remove('travelling'));
   }
-  byId('route-status').textContent = '';
+  for (const index of [2, 1, 0]) {
+    const arrow = flow.querySelectorAll('.route-arrow')[index].querySelector('.inbound-arrow');
+    arrow.classList.add('traversed', 'travelling', 'returning');
+    byId('route-status').textContent = index ? `Response ← ${names[index]}` : 'Response returns to the phone';
+    if (!reduced) await pause(280);
+    arrow.classList.remove('travelling');
+  }
+  mobileResult(result, result.error ? 'route-failed' : 'route-complete');
+  byId('route-status').textContent = result.error ? 'Checkout interrupted · reset to try again' : 'Response received · reset for another checkout';
 }
 
 // Keep log buffers separate from the replay so animation never discards incoming events.
 const flow = byId('route-flow');
+new ResizeObserver(drawConnections).observe(flow);
 flow.addEventListener('toggle', event => {
   if (!event.target.matches('.service-logs')) return;
+  drawConnections();
   const index = Number(event.target.closest('[data-hop]').dataset.hop);
   if (event.target.open) logOpen.add(index); else logOpen.delete(index);
 }, true);

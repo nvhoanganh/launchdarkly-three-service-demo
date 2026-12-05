@@ -1,4 +1,4 @@
-import {resetRoute, replayRoute, failRoute} from './route.mjs';
+import {resetRoute, replayRoute, failRoute, setGitSha} from './route.mjs';
 import {scenarios as combinations, verifyResult} from './coverage.mjs';
 const toggles = ['payments', 'risk', 'notifications'].map(id => document.getElementById(id));
 const byId = id => document.getElementById(id);
@@ -6,6 +6,13 @@ const money = value => `AUD ${Number(value).toFixed(2)}`;
 const escape = value => String(value).replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 let runtime = {environment: 'unknown', contextKind: 'unknown'};
 let syntheticUserKey = null;
+const contacts = {
+  'customer@example.com': ['000', 'synthetic-customer'],
+  'payment-tester@example.com': ['100', 'synthetic-payment-tester'],
+  'e2e-v2-tester@example.com': ['111', 'synthetic-e2e-v2-tester'],
+  'risk-tester@example.com': ['010', 'synthetic-risk-tester'],
+  'notification-tester@example.com': ['001', 'synthetic-notification-tester']
+};
 const presetBits = new Set(['100', '010', '001', '000']);
 const selectedBits = () => toggles.map(toggle => toggle.checked ? '1' : '0').join('');
 const actualBits = result => result.trace.map(step => step.isV2 ? '1' : '0').join('');
@@ -14,6 +21,7 @@ function selection(bits = selectedBits()) {
   return {
     paymentsV2: bits[0] === '1', riskV2: bits[1] === '1', notificationsV2: bits[2] === '1',
     amount: Number(byId('amount').value),
+    contact: byId('contact').value,
     ...(runtime.environment === 'prod' && syntheticUserKey ? {userKey: syntheticUserKey} : {})
   };
 }
@@ -22,7 +30,7 @@ function renderContextPreview() {
   const {amount} = selection();
   const bits = selectedBits();
   byId('tester-preset').value = presetBits.has(bits) ? bits : 'custom';
-  const key = runtime.environment === 'prod' && syntheticUserKey ? syntheticUserKey : `synthetic-payments-${amount}`;
+  const key = runtime.environment === 'prod' && syntheticUserKey ? syntheticUserKey : contacts[byId('contact').value][1];
   byId('current-user-id').textContent = key;
   byId('checkout-preview').innerHTML = `<dl class="response-money"><div><dt>Subtotal</dt><dd>${money(amount)}</dd></div></dl>`;
   byId('context').textContent = JSON.stringify({
@@ -90,9 +98,11 @@ function render(result) {
 
 async function busy(button, action) {
   button.disabled = true;
+  byId('reset-checkout').disabled = true;
+  byId('contact').disabled = true;
   try { await action(); }
   catch (error) { failRoute(error.message); }
-  finally { button.disabled = false; }
+  finally { button.disabled = false; byId('reset-checkout').disabled = false; byId('contact').disabled = false; }
 }
 
 // Preserve selections; toggling either section only closes the other section.
@@ -102,6 +112,27 @@ for (const [opened, other] of [['test-presets', 'test-harness'], ['test-harness'
   });
 }
 
+byId('reset-checkout').addEventListener('click', () => {
+  resetRoute();
+  byId('response').textContent = 'No response yet.';
+  byId('actual-cohort').textContent = 'Ready for another checkout.';
+  renderContextPreview();
+});
+byId('show-demo-controls').addEventListener('click', () => {
+  const panel = byId('demo-controls');
+  panel.hidden = !panel.hidden;
+  byId('show-demo-controls').setAttribute('aria-expanded', String(!panel.hidden));
+});
+byId('contact').addEventListener('change', () => {
+  syntheticUserKey = null;
+  if (runtime.environment === 'test') {
+    const [bits] = contacts[byId('contact').value];
+    toggles.forEach((toggle, index) => { toggle.checked = bits[index] === '1'; });
+  }
+  evidence.clear(); highlightedScenario = ''; renderCoverage(); renderContextPreview();
+  resetRoute();
+  byId('actual-cohort').textContent = 'New contact selected; place an order to evaluate.';
+});
 byId('tester-preset').addEventListener('change', () => {
   const bits = byId('tester-preset').value;
   if (!presetBits.has(bits)) return;
@@ -170,11 +201,12 @@ byId('randomize-user').addEventListener('click', () => {
 try {
   const response = await fetch('/api/config', {cache: 'no-store'});
   runtime = await response.json();
+  setGitSha(runtime.gitSha);
   byId('environment').textContent = runtime.environment === 'prod' ? 'Prod' : runtime.environment === 'test' ? 'Test' : 'Unknown';
   byId('prod-controls').hidden = runtime.environment !== 'prod';
   for (const id of ['test-presets', 'test-harness', 'test-coverage', 'toggle-explanation']) {
     byId(id).hidden = runtime.environment !== 'test';
   }
-  if (runtime.environment === 'prod') syntheticUserKey = `synthetic-ui-${crypto.randomUUID()}`;
+
   renderContextPreview();
 } catch { byId('environment').textContent = 'Unknown'; }
